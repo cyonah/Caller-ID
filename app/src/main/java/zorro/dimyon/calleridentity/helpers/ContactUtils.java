@@ -8,7 +8,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.ContactsContract;
-import android.telephony.PhoneNumberUtils;
+import android.util.Log;
 
 import androidx.core.content.ContextCompat;
 
@@ -17,39 +17,42 @@ import java.util.concurrent.Executors;
 
 public class ContactUtils {
 
+    private static final String TAG = "MADARA";
+
     public interface OnContactNameRetrievedListener {
         void onContactNameRetrieved(String contactName);
     }
 
     private static final ExecutorService executorService = Executors.newSingleThreadExecutor();
 
+    /**
+     * Looks the number up through the system's PhoneLookup index, which already handles number
+     * formatting differences ("+254 712…" vs "0712…"). The previous version loaded and compared
+     * every phone number in the address book on each call, which is slow with large contact lists.
+     * Returns an empty string when the number is not saved.
+     */
     public static void getContactNameByPhoneNumber(Context context, String phoneNumber, OnContactNameRetrievedListener listener) {
+        final Context appContext = context.getApplicationContext();
+
         executorService.execute(() -> {
             String contactName = "";
 
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+            if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+                    && phoneNumber != null && !phoneNumber.isEmpty()) {
 
-                Uri uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI;
-                String[] projection = new String[]{ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER};
+                Uri uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(phoneNumber));
+                String[] projection = new String[]{ContactsContract.PhoneLookup.DISPLAY_NAME};
 
-                Cursor cursor = context.getContentResolver().query(uri, projection, null, null, null);
-
-                if (cursor != null) {
-                    try {
-                        while (cursor.moveToNext()) {
-                            String storedNumber = cursor.getString(cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER));
-                            if (PhoneNumberUtils.compare(storedNumber, phoneNumber)) {
-                                contactName = cursor.getString(cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME));
-                                break; // Exit the loop as we found the contact
-                            }
-                        }
-                    } finally {
-                        cursor.close(); // Ensure the cursor is closed in case of an exception
+                try (Cursor cursor = appContext.getContentResolver().query(uri, projection, null, null, null)) {
+                    if (cursor != null && cursor.moveToFirst()) {
+                        String name = cursor.getString(0);
+                        contactName = name == null ? "" : name;
                     }
+                } catch (Exception e) {
+                    Log.e(TAG, "Contact lookup failed", e);
                 }
             }
 
-            // Run the listener callback on the main thread
             final String result = contactName;
             new Handler(Looper.getMainLooper()).post(() -> listener.onContactNameRetrieved(result));
         });

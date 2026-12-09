@@ -87,6 +87,6 @@ public class NotificationHelper {
         if (ActivityCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             return; // If permission is not granted, don't show the notification.
         }
-        notificationManager.notify(1, builder.build());
+        notificationManager.notify((int) (System.currentTimeMillis() & 0x7FFFFFFF), builder.build());
     }
 }

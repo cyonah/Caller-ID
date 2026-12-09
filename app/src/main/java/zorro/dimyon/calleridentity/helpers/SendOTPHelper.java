@@ -16,7 +16,6 @@ import java.io.IOException;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.MediaType;
-import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
@@ -72,8 +71,6 @@ public class SendOTPHelper {
             data.put("region", "region-2");
             data.put("sequenceNo", 2);
 
-            Log.d("MADARA", "sendOTP: " + data);
-
             String POST_URL = "https://account-asia-south1.truecaller.com/v2/sendOnboardingOtp";
             MediaType JSON = MediaType.get("application/json; charset=UTF-8");
 
@@ -88,7 +85,7 @@ public class SendOTPHelper {
                     .addHeader("clientsecret", "lvc22mp3l1sfv6ujg83rd17btt")
                     .build();
 
-            OkHttpClient client = new OkHttpClient();
+            OkHttpClient client = NetworkClient.get();
 
             client.newCall(request).enqueue(new Callback() {
                 @Override
@@ -114,13 +111,7 @@ public class SendOTPHelper {
 
                         byte[] responseBodyBytes = responseBody.bytes();
 
-                        String responseString;
-
-                        if (CustomMethods.isGzipEncoded(responseBodyBytes)) {
-                            responseString = CustomMethods.decompressGzip(responseBodyBytes);
-                        } else {
-                            responseString = new String(responseBodyBytes);
-                        }
+                        String responseString = CustomMethods.decodeBody(responseBodyBytes);
 
                         new Handler(Looper.getMainLooper()).post(() -> listener.onSuccess(responseString));
                     } catch (Exception e) {

@@ -13,7 +13,6 @@ import java.io.IOException;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.MediaType;
-import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
@@ -49,7 +48,7 @@ public class VerifyOTPHelper {
                     .addHeader("user-agent", "Truecaller/11.75.5 (Android;10)")
                     .addHeader("clientsecret", "lvc22mp3l1sfv6ujg83rd17btt")
                     .build();
-            OkHttpClient client = new OkHttpClient();
+            OkHttpClient client = NetworkClient.get();
 
             client.newCall(request).enqueue(new Callback() {
                 @Override
@@ -61,11 +60,7 @@ public class VerifyOTPHelper {
 
                             String errorBody;
 
-                            if (responseBodyBytes != null && CustomMethods.isGzipEncoded(responseBodyBytes)) {
-                                errorBody = CustomMethods.decompressGzip(responseBodyBytes);
-                            } else {
-                                errorBody = new String(responseBodyBytes);
-                            }
+                            errorBody = CustomMethods.decodeBody(responseBodyBytes);
                             String finalErrorBody = errorBody;
 
                             new Handler(Looper.getMainLooper()).post(() -> listener.onFailure("HTTP error: " + response.code() + " - " + finalErrorBody));
@@ -85,13 +80,7 @@ public class VerifyOTPHelper {
 
                         byte[] responseBodyBytes = responseBody.bytes();
 
-                        String responseString;
-
-                        if (CustomMethods.isGzipEncoded(responseBodyBytes)) {
-                            responseString = CustomMethods.decompressGzip(responseBodyBytes);
-                        } else {
-                            responseString = new String(responseBodyBytes);
-                        }
+                        String responseString = CustomMethods.decodeBody(responseBodyBytes);
 
                         new Handler(Looper.getMainLooper()).post(() -> listener.onSuccess(responseString));
                     } catch (Exception e) {
@@ -128,13 +117,13 @@ public class VerifyOTPHelper {
                     .addHeader("clientsecret", "lvc22mp3l1sfv6ujg83rd17btt")
                     .build();
 
-            OkHttpClient client = new OkHttpClient();
+            OkHttpClient client = NetworkClient.get();
 
             client.newCall(request).enqueue(new Callback() {
                 @Override
                 public void onFailure(@NonNull Call call, @NonNull IOException e) {
                     Log.e(TAG, "onFailure: ", e);
-                    listener.onFailure("An error occurred: " + e.getMessage());
+                    new Handler(Looper.getMainLooper()).post(() -> listener.onFailure("An error occurred: " + e.getMessage()));
                 }
 
                 @Override
@@ -147,11 +136,7 @@ public class VerifyOTPHelper {
 
                             String errorBody;
 
-                            if (responseBodyBytes != null && CustomMethods.isGzipEncoded(responseBodyBytes)) {
-                                errorBody = CustomMethods.decompressGzip(responseBodyBytes);
-                            } else {
-                                errorBody = new String(responseBodyBytes);
-                            }
+                            errorBody = CustomMethods.decodeBody(responseBodyBytes);
                             String finalErrorBody = errorBody;
 
                             new Handler(Looper.getMainLooper()).post(() -> listener.onFailure("HTTP error: " + response.code() + " - " + finalErrorBody));
@@ -169,13 +154,7 @@ public class VerifyOTPHelper {
 
                             byte[] responseBodyBytes = responseBody.bytes();
 
-                            String responseString;
-
-                            if (CustomMethods.isGzipEncoded(responseBodyBytes)) {
-                                responseString = CustomMethods.decompressGzip(responseBodyBytes);
-                            } else {
-                                responseString = new String(responseBodyBytes);
-                            }
+                            String responseString = CustomMethods.decodeBody(responseBodyBytes);
 
                             new Handler(Looper.getMainLooper()).post(() -> listener.onSuccess(responseString));
                         } catch (Exception e) {
@@ -187,7 +166,7 @@ public class VerifyOTPHelper {
 
         } catch (Exception e) {
             Log.e(TAG, "completeOnboarding: ", e);
-            listener.onFailure("An error occurred: " + e.getMessage());
+            new Handler(Looper.getMainLooper()).post(() -> listener.onFailure("An error occurred: " + e.getMessage()));
         }
     }
 }

@@ -3,14 +3,17 @@ package zorro.dimyon.calleridentity.services;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.telecom.Call;
 import android.telecom.CallScreeningService;
+import android.telecom.Connection;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.preference.PreferenceManager;
 
-import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -22,181 +25,171 @@ import zorro.dimyon.calleridentity.helpers.NotificationHelper;
 public class ScreeningService extends CallScreeningService {
     private static final String TAG = "MADARA";
 
-    @Override
-    public void onScreenCall(@NonNull Call.Details callDetails) {
+    /** If a spam lookup is not finished by then, let the call ring rather than leave it hanging. */
+    private static final long DECISION_TIMEOUT_MS = 4500;
 
-        SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(this);
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-        boolean isIncoming = callDetails.getCallDirection() == Call.Details.DIRECTION_INCOMING;
-        boolean isOutgoing = callDetails.getCallDirection() == Call.Details.DIRECTION_OUTGOING;
+    /** Makes sure respondToCall is called exactly once per call. */
+    private final class CallGate {
+        private final Call.Details details;
+        private final AtomicBoolean done = new AtomicBoolean(false);
 
-        Uri handle = callDetails.getHandle();
-        String phoneNumber = handle.getSchemeSpecificPart();
+        CallGate(Call.Details details) {
+            this.details = details;
+        }
 
-        CallsControlHelper controlHelper = new CallsControlHelper(this, callDetails, phoneNumber);
-        CallResponse.Builder response = new CallResponse.Builder();
+        boolean isDone() {
+            return done.get();
+        }
 
-        AtomicBoolean allowIncomingFloatingForContacts = new AtomicBoolean(preferences.getBoolean("is_incoming_floating_allowed_for_contacts_too", false));
-
-        if (isIncoming) {
-
-            if (preferences.getBoolean("reject_all_incoming_calls", false)) {
-                response.setRejectCall(true);
-                response.setDisallowCall(true);
-                respondToCall(callDetails, response.build());
-
-            } else {
-
-                ContactUtils.getContactNameByPhoneNumber(this, phoneNumber, contactName -> {
-
-                    boolean notInContacts = contactName.isEmpty();
-
-                    if (preferences.getBoolean("reject_unknown_incoming_calls", false)) {
-
-                        if (notInContacts) {
-                            response.setRejectCall(true);
-                            response.setDisallowCall(true);
-                            respondToCall(callDetails, response.build());
-                        } else {
-                            if (allowIncomingFloatingForContacts.get()) { // showing floating window for saved contacts if allowIncomingFloatingForContacts is true
-                                showFloatingCallerInfoWindow(null, phoneNumber, contactName);
-                            }
-                        }
-                    } else {
-
-                        if (preferences.getBoolean("block_all_spammers", false)) {
-
-                            if (notInContacts) { // get incoming phone number's information when it is not saved in contacts
-
-                                controlHelper.blockAllSpamCalls(response, (isSuccessful, callerInfo) -> {
-
-                                    if (isSuccessful) {
-                                        NotificationHelper.showBlockedCallNotification(this, callerInfo, phoneNumber); // showing notification for blocked spam calls
-                                    } else { // if the incoming call is not a spam call then show the floating window
-                                        showFloatingCallerInfoWindow(callerInfo, phoneNumber, contactName); // showing floating window for unsaved non spam calls
-                                    }
-                                });
-                            } else { // if incoming phone number is saved in contacts then this codes block will be executed. No need to check for spam
-                                if (allowIncomingFloatingForContacts.get()) { // showing floating window for saved contacts if allowIncomingFloatingForContacts is true
-                                    showFloatingCallerInfoWindow(null, phoneNumber, contactName);
-                                }
-                            }
-
-                        } else { // if block_all_spammers == false then this codes block will be executed
-
-                            if (preferences.getBoolean("block_top_spammers", false)) {
-
-                                if (notInContacts) { // get incoming phone number's information when it is not saved in contacts
-
-                                    controlHelper.blockTopSpamCalls(response, (isSuccessful, callerInfo) -> {
-
-                                        if (isSuccessful) {
-                                            NotificationHelper.showBlockedCallNotification(this, callerInfo, phoneNumber); // showing notification for blocked spam calls
-                                        } else { // if the incoming call is not a spam call then show the floating window
-                                            showFloatingCallerInfoWindow(callerInfo, phoneNumber, contactName); // showing floating window for unsaved non spam calls
-                                        }
-                                    });
-
-                                } else { // if incoming phone number is saved in contacts then this codes block will be executed. No need to check for spam
-                                    if (allowIncomingFloatingForContacts.get()) { // showing floating window for saved contacts if allowIncomingFloatingForContacts is true
-                                        showFloatingCallerInfoWindow(null, phoneNumber, contactName);
-                                    }
-                                }
-
-                            } else { // showing floating window for both saved and unsaved contacts if both spam filtering options are turned off
-                                if (allowIncomingFloatingForContacts.get()) {
-                                    showFloatingCallerInfoWindow(null, phoneNumber, contactName);
-                                } else {
-                                    controlHelper.getCallerInfo(callerInfo -> showFloatingCallerInfoWindow(callerInfo, phoneNumber, contactName));
-                                }
-                            }
-                        }
-                    }
-                });
+        void allow() {
+            if (done.compareAndSet(false, true)) {
+                respondToCall(details, new CallResponse.Builder().build());
             }
         }
 
-        // +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-
-        if (isOutgoing) {
-            if (preferences.getBoolean("is_outgoing_floating_allowed_for_unknown_numbers", false)) { // showing floating window for unknown numbers if is_outgoing_floating_allowed_for_unknown_numbers == true
-                ContactUtils.getContactNameByPhoneNumber(this, phoneNumber, contactName -> {
-                    if (contactName.isEmpty()) {
-                        controlHelper.getCallerInfo(callerInfo -> showFloatingCallerInfoWindow(callerInfo, phoneNumber, contactName));
-                    }
-                });
+        void block() {
+            if (done.compareAndSet(false, true)) {
+                respondToCall(details, new CallResponse.Builder()
+                        .setDisallowCall(true)
+                        .setRejectCall(true)
+                        .build());
             }
         }
     }
 
-//    ----------------------------------------------------------------------------------------------
+    @Override
+    public void onScreenCall(@NonNull Call.Details callDetails) {
+
+        CallGate gate = new CallGate(callDetails);
+        Uri handle = callDetails.getHandle();
+        String phoneNumber = handle == null ? null : handle.getSchemeSpecificPart();
+
+        // Private / hidden numbers have no handle: nothing to look up, just let the call through.
+        if (phoneNumber == null || phoneNumber.isEmpty()) {
+            gate.allow();
+            return;
+        }
+
+        SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(this);
+
+        if (callDetails.getCallDirection() == Call.Details.DIRECTION_INCOMING) {
+            screenIncoming(callDetails, gate, preferences, phoneNumber);
+        } else {
+            gate.allow(); // outgoing calls are never blocked
+            screenOutgoing(preferences, phoneNumber);
+        }
+    }
+
+    private void screenIncoming(Call.Details callDetails, CallGate gate, SharedPreferences preferences, String phoneNumber) {
+
+        if (preferences.getBoolean("reject_all_incoming_calls", false)) {
+            gate.block();
+            return;
+        }
+
+        final boolean rejectUnknown = preferences.getBoolean("reject_unknown_incoming_calls", false);
+        final boolean blockAll = preferences.getBoolean("block_all_spammers", false);
+        final boolean blockTop = preferences.getBoolean("block_top_spammers", false);
+        final boolean popupForContacts = preferences.getBoolean("is_incoming_floating_allowed_for_contacts_too", false);
+
+        boolean mustDecideBeforeRinging = rejectUnknown || blockAll || blockTop;
+        if (mustDecideBeforeRinging) {
+            mainHandler.postDelayed(gate::allow, DECISION_TIMEOUT_MS); // fail open
+        } else {
+            gate.allow(); // nothing to wait for, answer the system straight away
+        }
+
+        CallsControlHelper controlHelper = new CallsControlHelper(this, phoneNumber);
+
+        ContactUtils.getContactNameByPhoneNumber(this, phoneNumber, contactName -> {
+
+            boolean inContacts = !contactName.isEmpty();
+
+            if (inContacts) {
+                gate.allow();
+                if (popupForContacts) {
+                    showFloatingCallerInfoWindow(null, phoneNumber, contactName);
+                }
+                return;
+            }
+
+            if (rejectUnknown) {
+                gate.block();
+                return;
+            }
+
+            if (blockAll && isNumberVerificationFailed(callDetails)) {
+                gate.block(); // caller-ID spoofing detected by the carrier
+                return;
+            }
+
+            controlHelper.getCallerInfo(callerInfo -> {
+                boolean shouldBlock = blockAll
+                        ? CallsControlHelper.isSpam(callerInfo)
+                        : (blockTop && CallsControlHelper.isTopSpam(callerInfo));
+
+                if (shouldBlock && !gate.isDone()) {
+                    gate.block();
+                    NotificationHelper.showBlockedCallNotification(this, callerInfo, phoneNumber);
+                } else {
+                    gate.allow();
+                    showFloatingCallerInfoWindow(callerInfo, phoneNumber, contactName);
+                }
+            });
+        });
+    }
+
+    private void screenOutgoing(SharedPreferences preferences, String phoneNumber) {
+        if (!preferences.getBoolean("is_outgoing_floating_allowed_for_unknown_numbers", false)) {
+            return;
+        }
+
+        ContactUtils.getContactNameByPhoneNumber(this, phoneNumber, contactName -> {
+            if (contactName.isEmpty()) {
+                new CallsControlHelper(this, phoneNumber).getCallerInfo(
+                        callerInfo -> showFloatingCallerInfoWindow(callerInfo, phoneNumber, contactName));
+            }
+        });
+    }
+
+    private boolean isNumberVerificationFailed(Call.Details callDetails) {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                && callDetails.getCallerNumberVerificationStatus() == Connection.VERIFICATION_STATUS_FAILED;
+    }
+
+    //    ----------------------------------------------------------------------------------------------
 
     private void showFloatingCallerInfoWindow(JSONObject callerInfo, String phoneNumber, String contactName) {
 
-        if (callerInfo == null) {
-            String callerName = contactName;
-            String callerProfileImageLink = "";
-            boolean isSpamCall = false;
-            String spamType = "";
-            String spamScore = "";
+        String callerName = contactName.isEmpty() ? phoneNumber : contactName;
+        String address = contactName.isEmpty() ? "" : phoneNumber;
+        String profileImage = "";
+        boolean isSpam = false;
+        String spamType = "";
 
-            if (callerName.isEmpty()) {
-                callerName = phoneNumber;
-            }
+        if (callerInfo != null) {
+            callerName = callerInfo.optString("callerName", callerName);
+            address = callerInfo.optString("address", "");
+            profileImage = callerInfo.optString("callerProfileImageLink", "");
+            isSpam = callerInfo.optBoolean("isSpamCall", false);
+            spamType = callerInfo.optString("spamType", "");
+        }
 
-            Intent intent = new Intent(this, PopupService.class);
-            intent.putExtra("callerName", callerName);
-            intent.putExtra("phoneNumber", phoneNumber);
-            intent.putExtra("callerProfileImageLink", callerProfileImageLink);
-            intent.putExtra("address", phoneNumber);
-            intent.putExtra("isSpamCall", isSpamCall);
-            intent.putExtra("spamType", spamType);
-            intent.putExtra("spamScore", spamScore);
+        Intent intent = new Intent(this, PopupService.class);
+        intent.putExtra("callerName", callerName);
+        intent.putExtra("phoneNumber", phoneNumber);
+        intent.putExtra("callerProfileImageLink", profileImage);
+        intent.putExtra("address", address);
+        intent.putExtra("isSpamCall", isSpam);
+        intent.putExtra("spamType", spamType);
+
+        try {
             startForegroundService(intent);
-
-        } else {
-
-            try {
-                String callerName = callerInfo.getString("callerName");
-                String callerProfileImageLink = "";
-                String address = "";
-                boolean isSpamCall = false;
-                String spamType = "";
-                String spamScore = "";
-
-                if (callerInfo.has("callerProfileImageLink")) {
-                    callerProfileImageLink = callerInfo.getString("callerProfileImageLink");
-                }
-
-                if (callerInfo.has("address")) {
-                    address = callerInfo.getString("address");
-                }
-
-                if (callerInfo.has("isSpamCall")) {
-                    isSpamCall = callerInfo.getBoolean("isSpamCall");
-                }
-
-                if (callerInfo.has("spamType")) {
-                    spamType = callerInfo.getString("spamType");
-                }
-
-                if (callerInfo.has("spamScore")) {
-                    spamScore = callerInfo.getString("spamScore");
-                }
-
-                Intent intent = new Intent(this, PopupService.class);
-                intent.putExtra("callerName", callerName);
-                intent.putExtra("phoneNumber", phoneNumber);
-                intent.putExtra("callerProfileImageLink", callerProfileImageLink);
-                intent.putExtra("address", address);
-                intent.putExtra("isSpamCall", isSpamCall);
-                intent.putExtra("spamType", spamType);
-                intent.putExtra("spamScore", spamScore);
-                startForegroundService(intent);
-
-            } catch (JSONException e) {
-                Log.e(TAG, "onScreenCall: ", e);
-            }
+        } catch (RuntimeException e) {
+            // Android 12+ can refuse to start a foreground service from the background
+            Log.e(TAG, "Could not show caller popup", e);
         }
     }
 }

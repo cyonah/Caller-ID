@@ -4,7 +4,6 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 
@@ -15,7 +14,7 @@ import java.io.IOException;
 
 import okhttp3.Call;
 import okhttp3.Callback;
-import okhttp3.OkHttpClient;
+import okhttp3.HttpUrl;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
@@ -23,7 +22,9 @@ import zorro.dimyon.calleridentity.R;
 
 public class GetPhoneNumberInfo {
 
-    private final String TAG = "MADARA";
+    private static final String TAG = "MADARA";
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
     private final Context context;
     private final String phoneNumber;
     private final String countryNameCode;
@@ -34,78 +35,80 @@ public class GetPhoneNumberInfo {
     }
 
     public GetPhoneNumberInfo(Context context, String phoneNumber, String countryNameCode) {
-        this.context = context;
+        this.context = context.getApplicationContext();
         this.phoneNumber = phoneNumber;
         this.countryNameCode = countryNameCode;
+        this.apiKey = new LoginSaverPrefHelper(this.context).getApiKey();
+    }
 
-        LoginSaverPrefHelper loginSaverPrefHelper = new LoginSaverPrefHelper(context);
-        this.apiKey = loginSaverPrefHelper.getApiKey();
+    private void deliver(OnFetchedInfoListener listener, boolean ok, String message, JSONObject info) {
+        MAIN.post(() -> listener.onReceivedResponse(ok, message, info));
     }
 
     public void getNumberInfo(OnFetchedInfoListener listener) {
 
         if (apiKey.isEmpty() || !CustomMethods.isInternetAvailable(context)) {
-            listener.onReceivedResponse(false, "API key is empty or internet is not available", null);
+            deliver(listener, false, "API key is empty or internet is not available", null);
             return;
         }
 
+        // HttpUrl encodes the query for us. Concatenating the raw number lost the "+" of
+        // international numbers (it was read as a space), which broke lookups.
+        HttpUrl url = new HttpUrl.Builder()
+                .scheme("https")
+                .host("search5-noneu.truecaller.com")
+                .addPathSegments("v2/search")
+                .addQueryParameter("q", phoneNumber)
+                .addQueryParameter("countryCode", countryNameCode)
+                .addQueryParameter("type", "4")
+                .addQueryParameter("locAddr", "")
+                .addQueryParameter("encoding", "json")
+                .build();
+
         Request request = new Request.Builder()
-                .url("https://search5-noneu.truecaller.com/v2/search?q=" + phoneNumber + "&countryCode=" + countryNameCode + "&type=4&locAddr=&encoding=json")
+                .url(url)
                 .addHeader("accept", "application/json")
                 .addHeader("authorization", "Bearer " + apiKey)
                 .addHeader("accept-encoding", "gzip")
                 .addHeader("user-agent", context.getString(R.string.truecaller_user_agent))
                 .build();
 
-        OkHttpClient client = new OkHttpClient();
-        client.newCall(request).enqueue(new Callback() {
+        NetworkClient.get().newCall(request).enqueue(new Callback() {
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
                 Log.e(TAG, "onFailure: ", e);
-                // Handle failure
-                new Handler(Looper.getMainLooper()).post(() -> listener.onReceivedResponse(false, e.getMessage(), null));
+                deliver(listener, false, String.valueOf(e.getMessage()), null);
             }
 
             @Override
-            public void onResponse(@NonNull Call call, @NonNull Response response) throws IOException {
+            public void onResponse(@NonNull Call call, @NonNull Response response) {
+                try (Response r = response) {
 
-                if (!response.isSuccessful()) {
-                    Log.d(TAG, "onResponse unsuccessful: " + response.code());
+                    if (!r.isSuccessful()) {
+                        Log.d(TAG, "onResponse unsuccessful: " + r.code());
 
-                    if (response.code() == 401) {
-                        new Handler(Looper.getMainLooper()).post(() -> listener.onReceivedResponse(false, "Unauthorized", null));
-                    } else if (response.code() == 429) {
-                        new Handler(Looper.getMainLooper()).post(() -> {
-                            listener.onReceivedResponse(false, "Too many requests. Retry after sometimes.", null);
-                            Toast.makeText(context, "Too many requests", Toast.LENGTH_SHORT).show();
-                        });
-                    } else {
-                        new Handler(Looper.getMainLooper()).post(() -> listener.onReceivedResponse(false, "Response code: " + response.code(), null));
-                    }
-                    return;
-                }
-
-                ResponseBody responseBody = response.body();
-
-                if (responseBody != null) {
-                    // Check if the response is gzip encoded
-                    byte[] responseBodyBytes = responseBody.bytes();
-
-                    String responseString;
-
-                    if (CustomMethods.isGzipEncoded(responseBodyBytes)) {
-                        responseString = CustomMethods.decompressGzip(responseBodyBytes);
-                    } else {
-                        responseString = new String(responseBodyBytes);
+                        if (r.code() == 401) {
+                            deliver(listener, false, "Unauthorized", null);
+                        } else if (r.code() == 429) {
+                            deliver(listener, false, "Too many requests. Retry after sometime.", null);
+                        } else {
+                            deliver(listener, false, "Response code: " + r.code(), null);
+                        }
+                        return;
                     }
 
-                    try {
-                        JSONObject numberInfo = new JSONObject(responseString);
-                        new Handler(Looper.getMainLooper()).post(() -> listener.onReceivedResponse(true, "Success", numberInfo));
-                    } catch (JSONException e) {
-                        listener.onReceivedResponse(false, responseString, null);
-                        Log.e(TAG, "onResponse: ", e);
+                    ResponseBody body = r.body();
+                    if (body == null) {
+                        deliver(listener, false, "Empty response", null);
+                        return;
                     }
+
+                    String responseString = CustomMethods.decodeBody(body.bytes());
+                    deliver(listener, true, "Success", new JSONObject(responseString));
+
+                } catch (IOException | JSONException e) {
+                    Log.e(TAG, "onResponse: ", e);
+                    deliver(listener, false, String.valueOf(e.getMessage()), null);
                 }
             }
         });

@@ -19,6 +19,12 @@ public class LoginSaverPrefHelper {
         editor.apply();
     }
 
+    public void clearApiKey() {
+        editor.remove("api_key");
+        editor.putBoolean("is_logged_in", false);
+        editor.apply();
+    }
+
     public String getApiKey() {
         return preferences.getString("api_key", "");
     }

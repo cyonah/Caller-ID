@@ -7,6 +7,7 @@ import android.app.Service;
 import android.content.Intent;
 import android.graphics.PixelFormat;
 import android.os.IBinder;
+import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -41,29 +42,44 @@ public class PopupService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
 
-        String callerName = intent.getStringExtra("callerName");
-        String phoneNumber = intent.getStringExtra("phoneNumber");
-        String callerProfileImageLink = intent.getStringExtra("callerProfileImageLink");
-        String address = intent.getStringExtra("address");
-        boolean isSpamCall = intent.getBooleanExtra("isSpamCall", false);
-        String spamType = intent.getStringExtra("spamType");
-
-        if (callerProfileImageLink == null) {
-            callerProfileImageLink = "";
+        if (intent == null) {
+            stopSelf();
+            return START_NOT_STICKY;
         }
 
-        if (spamType != null && isSpamCall && !spamType.isEmpty()) {
-            address = address + " (" + spamType + ")";
+        String phoneNumber = nonNull(intent.getStringExtra("phoneNumber"));
+        String callerName = nonNull(intent.getStringExtra("callerName"));
+        if (callerName.isEmpty()) {
+            callerName = phoneNumber;
         }
 
+        // Must be called promptly after startForegroundService()
         startForeground(NOTIFICATION_ID, createNotification(callerName, phoneNumber));
-        showPopup(callerName, address, isSpamCall, callerProfileImageLink);
+
+        showPopup(
+                callerName,
+                nonNull(intent.getStringExtra("address")),
+                intent.getBooleanExtra("isSpamCall", false),
+                nonNull(intent.getStringExtra("spamType")),
+                nonNull(intent.getStringExtra("callerProfileImageLink")));
+
         return START_NOT_STICKY;
     }
 
-    private void showPopup(String callerName, String address, boolean isSpamCall, String profileImageLink) {
+    private static String nonNull(String value) {
+        return value == null ? "" : value;
+    }
+
+    private void showPopup(String callerName, String address, boolean isSpamCall, String spamType, String profileImageLink) {
+
+        removePopup(); // a second call must not leave the first popup stuck on screen
+
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
+        int margin = (int) (16 * metrics.density);
+        int maxWidth = (int) (420 * metrics.density);
+
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
+                Math.min(metrics.widthPixels - 2 * margin, maxWidth),
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -73,74 +89,97 @@ public class PopupService extends Service {
                         | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
                 PixelFormat.TRANSLUCENT);
 
-        params.gravity = Gravity.CENTER_VERTICAL | Gravity.CENTER_HORIZONTAL;
+        // Top of the screen, so it never covers the answer / decline buttons
+        params.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        params.y = (int) (48 * metrics.density);
 
         FrameLayout tempRoot = new FrameLayout(this);
         LayoutInflater inflater = (LayoutInflater) getSystemService(LAYOUT_INFLATER_SERVICE);
-        popupView = inflater.inflate(R.layout.floating_caller_info, tempRoot, false);
+        View view = inflater.inflate(R.layout.floating_caller_info, tempRoot, false);
+        popupView = view;
 
-        SwipeDismissLayout floatingCallerInfoMainLayout = popupView.findViewById(R.id.floatingCallerInfoMainLayout);
-        TextView callerNameTV = popupView.findViewById(R.id.callerNameTV);
-        TextView callerAddressTV = popupView.findViewById(R.id.callerAddressTV);
-        ShapeableImageView callerProfileIV = popupView.findViewById(R.id.callerProfileIV);
+        SwipeDismissLayout card = view.findViewById(R.id.floatingCallerInfoMainLayout);
+        TextView callerNameTV = view.findViewById(R.id.callerNameTV);
+        TextView callerAddressTV = view.findViewById(R.id.callerAddressTV);
+        TextView spamBadgeTV = view.findViewById(R.id.spamBadgeTV);
+        ShapeableImageView callerProfileIV = view.findViewById(R.id.callerProfileIV);
 
         callerNameTV.setText(callerName);
-        callerAddressTV.setText(address);
 
         if (address.isEmpty()) {
             callerAddressTV.setVisibility(View.GONE);
-        }
-
-        if (!profileImageLink.isEmpty()) {
-            Glide.with(this)
-                    .load(profileImageLink)
-                    .placeholder(R.drawable.verified_user_24)
-                    .error(R.drawable.verified_user_24)
-                    .into(callerProfileIV);
         } else {
-            if (isSpamCall) {
-                callerProfileIV.setImageResource(R.drawable.warning_24);
-            }
+            callerAddressTV.setText(address);
         }
 
         if (isSpamCall) {
-            floatingCallerInfoMainLayout.setBackgroundResource(R.drawable.background_danger_floating_caller_info);
+            card.setBackgroundResource(R.drawable.background_danger_floating_caller_info);
+            spamBadgeTV.setVisibility(View.VISIBLE);
+            spamBadgeTV.setText(spamType.isEmpty()
+                    ? getString(R.string.spam_badge)
+                    : getString(R.string.spam_badge_with_type, spamType));
         }
 
-        SwipeDismissLayout swipeLayout = (SwipeDismissLayout) popupView;
-        swipeLayout.setOnDismissListener(() -> {
-            windowManager.removeView(popupView);
+        if (!profileImageLink.isEmpty()) {
+            Glide.with(getApplicationContext())
+                    .load(profileImageLink)
+                    .placeholder(R.drawable.verified_user_24)
+                    .error(isSpamCall ? R.drawable.warning_24 : R.drawable.verified_user_24)
+                    .into(callerProfileIV);
+        } else if (isSpamCall) {
+            callerProfileIV.setImageResource(R.drawable.warning_24);
+        }
+
+        card.setOnDismissListener(() -> {
+            removePopup();
             stopSelf();
         });
 
         try {
-            windowManager.addView(popupView, params);
+            windowManager.addView(view, params);
         } catch (Exception e) {
+            // Usually: overlay permission was revoked
             Log.e(TAG, "showPopup: ", e);
+            popupView = null;
+        }
+    }
+
+    private void removePopup() {
+        if (popupView != null) {
+            try {
+                if (popupView.isAttachedToWindow()) {
+                    windowManager.removeView(popupView);
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "removePopup: ", e);
+            }
+            popupView = null;
         }
     }
 
     private Notification createNotification(String callerName, String phoneNumber) {
         createNotificationChannel();
 
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
+        return new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle(callerName)
                 .setContentText(phoneNumber)
                 .setSmallIcon(R.drawable.notifications_active_24)
-                .setPriority(NotificationCompat.PRIORITY_LOW);
-
-        return builder.build();
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setOngoing(true)
+                .build();
     }
 
     private void createNotificationChannel() {
         NotificationChannel serviceChannel = new NotificationChannel(
                 CHANNEL_ID,
-                "Popup Service Channel",
+                getString(R.string.popup_channel_name),
                 NotificationManager.IMPORTANCE_LOW
         );
 
         NotificationManager manager = getSystemService(NotificationManager.class);
-        manager.createNotificationChannel(serviceChannel);
+        if (manager != null) {
+            manager.createNotificationChannel(serviceChannel);
+        }
     }
 
     @Override
@@ -151,8 +190,6 @@ public class PopupService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
-        if (popupView != null && popupView.isAttachedToWindow()) {
-            windowManager.removeView(popupView);
-        }
+        removePopup();
     }
 }

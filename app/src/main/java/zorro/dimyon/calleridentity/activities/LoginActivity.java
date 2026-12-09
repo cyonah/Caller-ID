@@ -68,22 +68,23 @@ public class LoginActivity extends AppCompatActivity {
                     @Override
                     public void onSuccess(JSONObject data) {
                         pd.dismiss();
-                        binding.getOtpContainer.setVisibility(View.GONE);
-                        binding.verifyOtpContainer.setVisibility(View.VISIBLE);
-                        Toast.makeText(LoginActivity.this, "OTP sent successfully!", Toast.LENGTH_SHORT).show();
+
+                        // Always remember the user's country so later lookups use the right region
+                        loginSaverPrefHelper.saveNumber(justNumber);
+                        loginSaverPrefHelper.saveDialingCode(dialingCode);
+                        loginSaverPrefHelper.saveCountryNameCode(countryNameCode);
 
                         if (data.has("alreadyLoggedIn")) {
                             Toast.makeText(getApplicationContext(), "Logged in successfully!", Toast.LENGTH_SHORT).show();
-                            onBackPressed();
                             finish();
                             return;
                         }
 
-                        String requestId = data.optString("requestId");
-                        loginSaverPrefHelper.saveOTPRequestId(requestId);
-                        loginSaverPrefHelper.saveNumber(justNumber);
-                        loginSaverPrefHelper.saveDialingCode(dialingCode);
-                        loginSaverPrefHelper.saveCountryNameCode(countryNameCode);
+                        binding.getOtpContainer.setVisibility(View.GONE);
+                        binding.verifyOtpContainer.setVisibility(View.VISIBLE);
+                        Toast.makeText(LoginActivity.this, "OTP sent successfully!", Toast.LENGTH_SHORT).show();
+
+                        loginSaverPrefHelper.saveOTPRequestId(data.optString("requestId"));
                     }
 
                     @Override
@@ -124,7 +125,6 @@ public class LoginActivity extends AppCompatActivity {
                         if (isVerified) {
                             loginSaverPrefHelper.saveApiKey(message);
                             Toast.makeText(getApplicationContext(), "OTP verified successfully!", Toast.LENGTH_SHORT).show();
-                            onBackPressed();
                             finish();
                         } else {
                             Toast.makeText(this, message, Toast.LENGTH_SHORT).show();

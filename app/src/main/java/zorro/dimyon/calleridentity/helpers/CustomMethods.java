@@ -20,6 +20,8 @@ import com.google.i18n.phonenumbers.PhoneNumberUtil;
 import com.google.i18n.phonenumbers.Phonenumber;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.io.IOException;
 import java.util.Locale;
 import java.util.zip.GZIPInputStream;
@@ -42,12 +44,8 @@ public class CustomMethods {
 
         boolean isValid = false;
 
-        if (otp.length() >= 4 && otp.length() <= 10) {
-            try {
-                Integer.parseInt(otp);
-                isValid = true;
-            } catch (NumberFormatException ignored) {
-            }
+        if (otp != null) {
+            isValid = otp.matches("\\d{4,10}");
         }
 
         return isValid;
@@ -66,15 +64,25 @@ public class CustomMethods {
     }
 
     public static String decompressGzip(byte[] compressed) throws IOException {
-        ByteArrayInputStream byteArrayInputStream = new ByteArrayInputStream(compressed);
-        GZIPInputStream gzipInputStream = new GZIPInputStream(byteArrayInputStream);
-        StringBuilder out = new StringBuilder();
-        byte[] buffer = new byte[1024];
-        int len;
-        while ((len = gzipInputStream.read(buffer)) != -1) {
-            out.append(new String(buffer, 0, len));
+        // Decode the bytes once at the end: decoding per 1 KB chunk corrupts multi-byte
+        // UTF-8 characters (e.g. non-English caller names) that straddle a chunk boundary.
+        try (GZIPInputStream gzipInputStream = new GZIPInputStream(new ByteArrayInputStream(compressed));
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[2048];
+            int len;
+            while ((len = gzipInputStream.read(buffer)) != -1) {
+                out.write(buffer, 0, len);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
         }
-        return out.toString();
+    }
+
+    /** Decodes a response body that may or may not be gzip-compressed, always as UTF-8. */
+    public static String decodeBody(byte[] bytes) throws IOException {
+        if (bytes == null) {
+            return "";
+        }
+        return isGzipEncoded(bytes) ? decompressGzip(bytes) : new String(bytes, StandardCharsets.UTF_8);
     }
 
 //    ----------------------------------------------------------------------------------------------
@@ -132,8 +140,9 @@ public class CustomMethods {
         String regionCode = phoneNumberUtil.getRegionCodeForCountryCode(countryCode);
 
         // If regionCode is null or empty, the country code is invalid
-        if (regionCode == null || regionCode.isEmpty()) {
-            return "IN"; // Handle invalid input appropriately
+        if (regionCode == null || regionCode.isEmpty() || "001".equals(regionCode)) {
+            String deviceRegion = Locale.getDefault().getCountry();
+            return deviceRegion.isEmpty() ? "IN" : deviceRegion;
         }
 
         return regionCode; // Return the country ISO code (e.g., "IN", "US")
@@ -148,6 +157,9 @@ public class CustomMethods {
 
         // Get the default country ISO code from the TelephonyManager
         String defaultRegion = getCountryIso(context);
+        if (defaultRegion.isEmpty()) {
+            defaultRegion = Locale.getDefault().getCountry();
+        }
 
         try {
             // Parse the phone number
@@ -171,14 +183,17 @@ public class CustomMethods {
     // Method to get the country ISO code from the TelephonyManager
     private static String getCountryIso(Context context) {
         TelephonyManager tm = (TelephonyManager) context.getSystemService(Context.TELEPHONY_SERVICE);
-        String countryIso = tm.getNetworkCountryIso().toUpperCase();
+        if (tm == null) {
+            return "";
+        }
+        String countryIso = tm.getNetworkCountryIso();
 
-        if (countryIso.isEmpty()) {
+        if (countryIso == null || countryIso.isEmpty()) {
             // Fallback to the SIM country if the network country is not available
-            countryIso = tm.getSimCountryIso().toUpperCase();
+            countryIso = tm.getSimCountryIso();
         }
 
-        return countryIso;
+        return countryIso == null ? "" : countryIso.toUpperCase(Locale.ROOT);
     }
 
 //--------------------------------------------------------------------------------------------------

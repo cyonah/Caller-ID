@@ -2,26 +2,27 @@ package zorro.dimyon.calleridentity.activities;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
-import android.app.Activity;
 import android.app.role.RoleManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
 import android.os.PowerManager;
 import android.provider.Settings;
-import android.view.Menu;
-import android.view.MenuItem;
 import android.view.View;
+import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.annotation.NonNull;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
 import com.google.android.material.appbar.MaterialToolbar;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import zorro.dimyon.calleridentity.R;
 import zorro.dimyon.calleridentity.databinding.ActivityMainBinding;
@@ -29,20 +30,46 @@ import zorro.dimyon.calleridentity.helpers.LoginSaverPrefHelper;
 
 public class MainActivity extends AppCompatActivity {
 
-    private static final int CALL_SCREENING_REQUEST_ID = 153;
-    private static final int PERMISSIONS_REQUEST_CODE = 4556;
-    private static final int OVERLAY_PERMISSION_REQUEST_CODE = 9786;
-
+    /** Permissions the app cannot work without. */
     private static final String[] REQUIRED_PERMISSIONS = {
-            Manifest.permission.READ_CALL_LOG,
             Manifest.permission.READ_CONTACTS,
-            Manifest.permission.WRITE_CONTACTS,
-            Manifest.permission.READ_PHONE_STATE,
-            Manifest.permission.CALL_PHONE
+            Manifest.permission.READ_PHONE_STATE
     };
+
     private ActivityMainBinding binding;
 
-    private boolean isUserLoggedIn = false;
+    // POST_NOTIFICATIONS is optional (only used for the "blocked call" notice), so ask only once per launch
+    private boolean notificationPromptShown = false;
+
+    private final ActivityResultLauncher<String[]> permissionLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), result -> {
+                refreshStatus();
+                if (hasRequiredPermissions()) {
+                    continueSetup();
+                } else {
+                    Toast.makeText(this, R.string.toast_permissions_required, Toast.LENGTH_LONG).show();
+                }
+            });
+
+    private final ActivityResultLauncher<Intent> roleLauncher =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                refreshStatus();
+                if (isScreeningRoleHeld()) {
+                    continueSetup();
+                } else {
+                    Toast.makeText(this, R.string.toast_screening_required, Toast.LENGTH_LONG).show();
+                }
+            });
+
+    private final ActivityResultLauncher<Intent> overlayLauncher =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                refreshStatus();
+                if (Settings.canDrawOverlays(this)) {
+                    continueSetup();
+                } else {
+                    Toast.makeText(this, R.string.toast_overlay_required, Toast.LENGTH_LONG).show();
+                }
+            });
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -50,74 +77,40 @@ public class MainActivity extends AppCompatActivity {
         binding = ActivityMainBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
 
-        checkAndRequestPermissions();
-//      --------------------------------------------------------------------------------------------
         MaterialToolbar toolbar = findViewById(R.id.toolbar_include);
         setSupportActionBar(toolbar);
         if (getSupportActionBar() != null) {
-            getSupportActionBar().setTitle(getResources().getString(R.string.app_name));
+            getSupportActionBar().setTitle(R.string.app_name);
         }
-//      --------------------------------------------------------------------------------------------
 
         binding.loginWithOtpBtn.setOnClickListener(v -> startActivity(new Intent(this, LoginActivity.class)));
         binding.settingBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
         binding.searchBtn.setOnClickListener(v -> startActivity(new Intent(this, SearchActivity.class)));
+        binding.finishSetupBtn.setOnClickListener(v -> continueSetup());
+
+        // First launch: start the setup walkthrough straight away
+        if (savedInstanceState == null && !isSetupComplete()) {
+            continueSetup();
+        }
     }
 
-    /**********************************************************************************************/
+    private boolean isSetupComplete() {
+        return hasRequiredPermissions() && isScreeningRoleHeld() && Settings.canDrawOverlays(this);
+    }
 
     @Override
     protected void onResume() {
         super.onResume();
-
-        LoginSaverPrefHelper loginPrefHelper = new LoginSaverPrefHelper(this);
-
-        if (loginPrefHelper.getApiKey().isEmpty()) {
-            binding.loginWithOtpBtn.setVisibility(View.VISIBLE);
-            binding.afterLoginDesignContainer.setVisibility(View.GONE);
-        } else {
-            isUserLoggedIn = true;
-            binding.loginWithOtpBtn.setVisibility(View.GONE);
-            binding.afterLoginDesignContainer.setVisibility(View.VISIBLE);
-        }
+        refreshStatus();
     }
 
-    /**********************************************************************************************/
+    /** ------------------------------------------------------------------------------------------ */
 
-    @Override
-    public boolean onCreateOptionsMenu(Menu menu) {
-        getMenuInflater().inflate(R.menu.action_bar_menu, menu);
-        MenuItem searchBtn = menu.findItem(R.id.menu_search_action);
-        MenuItem settingsBtn = menu.findItem(R.id.menu_settings_action);
-
-        if (!isUserLoggedIn) {
-            searchBtn.setVisible(false);
-            settingsBtn.setVisible(false);
-        }
-        return true;
+    private boolean isLoggedIn() {
+        return !new LoginSaverPrefHelper(this).getApiKey().isEmpty();
     }
 
-    @Override
-    public boolean onOptionsItemSelected(@NonNull MenuItem item) {
-        if (item.getItemId() == R.id.menu_settings_action) {
-            startActivity(new Intent(this, SettingsActivity.class));
-        } else if (item.getItemId() == R.id.menu_search_action) {
-            startActivity(new Intent(this, SearchActivity.class));
-        }
-        return true;
-    }
-
-    /**************************************************************************************************/
-
-    private void checkAndRequestPermissions() {
-        if (areAllPermissionsGranted()) {
-            requestRole();
-        } else {
-            ActivityCompat.requestPermissions(this, REQUIRED_PERMISSIONS, PERMISSIONS_REQUEST_CODE);
-        }
-    }
-
-    private boolean areAllPermissionsGranted() {
+    private boolean hasRequiredPermissions() {
         for (String permission : REQUIRED_PERMISSIONS) {
             if (ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED) {
                 return false;
@@ -126,77 +119,85 @@ public class MainActivity extends AppCompatActivity {
         return true;
     }
 
-    private void requestRole() {
+    private boolean isScreeningRoleHeld() {
         RoleManager roleManager = (RoleManager) getSystemService(ROLE_SERVICE);
-        if (roleManager != null && !roleManager.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)) {
-            Intent intent = roleManager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING);
-            startActivityForResult(intent, CALL_SCREENING_REQUEST_ID);
-        } else {
-            checkOverlayPermission();
-        }
+        return roleManager != null && roleManager.isRoleHeld(RoleManager.ROLE_CALL_SCREENING);
     }
 
-    private void checkOverlayPermission() {
-        if (!Settings.canDrawOverlays(this)) {
-            Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + getPackageName()));
-            startActivityForResult(intent, OVERLAY_PERMISSION_REQUEST_CODE);
-        } else {
-            requestBatteryOptimization();
+    /** Shows what still needs to be done instead of closing the app when a permission is denied. */
+    private void refreshStatus() {
+        boolean loggedIn = isLoggedIn();
+        boolean permissions = hasRequiredPermissions();
+        boolean screening = isScreeningRoleHeld();
+        boolean overlay = Settings.canDrawOverlays(this);
+        boolean allSet = loggedIn && permissions && screening && overlay;
+
+        setStatus(binding.statusAccountTV, loggedIn, R.string.status_account_ok, R.string.status_account_missing);
+        setStatus(binding.statusPermissionsTV, permissions, R.string.status_permissions_ok, R.string.status_permissions_missing);
+        setStatus(binding.statusScreeningTV, screening, R.string.status_screening_ok, R.string.status_screening_missing);
+        setStatus(binding.statusOverlayTV, overlay, R.string.status_overlay_ok, R.string.status_overlay_missing);
+
+        binding.statusTitleTV.setText(allSet ? R.string.status_title_ready : R.string.status_title_setup);
+
+        binding.loginWithOtpBtn.setVisibility(loggedIn ? View.GONE : View.VISIBLE);
+        binding.finishSetupBtn.setVisibility(permissions && screening && overlay ? View.GONE : View.VISIBLE);
+        binding.searchBtn.setEnabled(loggedIn);
+    }
+
+    private void setStatus(TextView view, boolean ok, int okText, int missingText) {
+        view.setText(getString(ok ? R.string.status_tick : R.string.status_cross, getString(ok ? okText : missingText)));
+        view.setTextColor(ContextCompat.getColor(this, ok ? R.color.status_ok : R.color.status_missing));
+    }
+
+    /** ------------------------------------------------------------------------------------------ */
+
+    /** Walks through whichever setup step is still missing, one system dialog at a time. */
+    private void continueSetup() {
+        if (!hasRequiredPermissions() || needsNotificationPermission()) {
+            List<String> toAsk = new ArrayList<>();
+            for (String permission : REQUIRED_PERMISSIONS) {
+                if (ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED) {
+                    toAsk.add(permission);
+                }
+            }
+            if (needsNotificationPermission()) {
+                toAsk.add(Manifest.permission.POST_NOTIFICATIONS);
+                notificationPromptShown = true; // optional permission: never loop on a denial
+            }
+            permissionLauncher.launch(toAsk.toArray(new String[0]));
+            return;
         }
+
+        if (!isScreeningRoleHeld()) {
+            RoleManager roleManager = (RoleManager) getSystemService(ROLE_SERVICE);
+            if (roleManager != null) {
+                roleLauncher.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING));
+            }
+            return;
+        }
+
+        if (!Settings.canDrawOverlays(this)) {
+            overlayLauncher.launch(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
+            return;
+        }
+
+        requestBatteryOptimizationExemption();
+    }
+
+    private boolean needsNotificationPermission() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                && !notificationPromptShown;
     }
 
     @SuppressLint("BatteryLife")
-    private void requestBatteryOptimization() {
-        Intent intent = new Intent();
-        String packageName = getPackageName();
+    private void requestBatteryOptimizationExemption() {
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-
-        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-            intent.setAction(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
-            intent.setData(Uri.parse("package:" + packageName));
+        if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+            Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+            intent.setData(Uri.parse("package:" + getPackageName()));
             startActivity(intent);
         }
-    }
-
-    @Override
-    public void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        switch (requestCode) {
-            case CALL_SCREENING_REQUEST_ID:
-                handleCallScreeningResult(resultCode);
-                break;
-            case OVERLAY_PERMISSION_REQUEST_CODE:
-                if (!Settings.canDrawOverlays(this)) {
-                    showToastAndFinish("Overlay permission is required.");
-                }
-                break;
-        }
-    }
-
-    private void handleCallScreeningResult(int resultCode) {
-        if (resultCode == Activity.RESULT_OK) {
-            Toast.makeText(this, "App is now the call screening app.", Toast.LENGTH_SHORT).show();
-            checkOverlayPermission();
-        } else {
-            showToastAndFinish("This app needs call screening permission.");
-        }
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == PERMISSIONS_REQUEST_CODE) {
-            if (areAllPermissionsGranted()) {
-                requestRole();
-            } else {
-                showToastAndFinish("All permissions are required.");
-            }
-        }
-    }
-
-    private void showToastAndFinish(String message) {
-        Toast.makeText(getApplicationContext(), message, Toast.LENGTH_SHORT).show();
-        new Handler().postDelayed(this::finish, 2000);
     }
 }

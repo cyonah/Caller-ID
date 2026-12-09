@@ -3,10 +3,20 @@
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
     <color name="red_white">#FFE6E4</color>
-    <color name="red">#FF0000</color>
+    <color name="red">#D32F2F</color>
     <color name="theme_color_dark">#673AB7</color>
     <color name="theme_color_light">#5C00FF</color>
     <color name="accent_color_dark">#9861FA</color>
-    <color name="grey">#888888</color>
+    <color name="grey">#757575</color>
     <color name="light_grey">#AFAFAF</color>
+
+    <!-- Status colours (see values-night for the dark variants) -->
+    <color name="status_ok">#2E7D32</color>
+    <color name="status_missing">#C62828</color>
+
+    <!-- Caller popup -->
+    <color name="popup_normal">#1E1B2E</color>
+    <color name="popup_normal_stroke">#4A4170</color>
+    <color name="popup_danger">#8E1B1B</color>
+    <color name="popup_danger_stroke">#FF8A80</color>
 </resources>

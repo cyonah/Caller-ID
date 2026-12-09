@@ -1,22 +1,22 @@
 package zorro.dimyon.calleridentity.helpers;
 
 import android.content.Context;
-import android.os.Build;
-import android.telecom.Call;
-import android.telecom.CallScreeningService;
-import android.telecom.Connection;
 import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.Locale;
+
+/**
+ * Looks up caller details and answers "is this spam?". It never answers the call itself:
+ * that decision (and the single required respondToCall) lives in ScreeningService.
+ */
 public class CallsControlHelper {
 
     private static final String TAG = "MADARA";
     private final Context context;
-    private CallScreeningService callScreeningService;
-    private Call.Details callDetails;
     private final String phoneNumber;
     private final String countryNameCode;
 
@@ -24,96 +24,24 @@ public class CallsControlHelper {
         void onReceived(JSONObject callerInfo);
     }
 
-    public interface OnTaskCompletedListener {
-        void onTaskCompleted(boolean isSuccessful, JSONObject callerInfo);
-    }
-
-    public CallsControlHelper(CallScreeningService callScreeningService, Call.Details callDetails, String phoneNumber) {
-        this.context = callScreeningService.getApplicationContext();
-
-        this.callScreeningService = callScreeningService;
-        this.callDetails = callDetails;
-        this.phoneNumber = phoneNumber;
-
-        LoginSaverPrefHelper loginSaverPrefHelper = new LoginSaverPrefHelper(context);
-        countryNameCode = loginSaverPrefHelper.getCountryNameCode();
+    public CallsControlHelper(Context context, String phoneNumber) {
+        this(context, phoneNumber, new LoginSaverPrefHelper(context).getCountryNameCode());
     }
 
     public CallsControlHelper(Context context, String phoneNumber, String countryNameCode) {
-        this.context = context;
+        this.context = context.getApplicationContext();
         this.phoneNumber = phoneNumber;
         this.countryNameCode = countryNameCode;
     }
 
-//    ----------------------------------------------------------------------------------------------
-
-    public void blockAllSpamCalls(CallScreeningService.CallResponse.Builder response, OnTaskCompletedListener listener) {
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            if (callDetails.getCallerNumberVerificationStatus() == Connection.VERIFICATION_STATUS_FAILED) {
-                response.setDisallowCall(true);
-                response.setRejectCall(true);
-                callScreeningService.respondToCall(callDetails, response.build());
-                listener.onTaskCompleted(true, null);
-                return;
-            }
-        }
-
-        getCallerInfo(callerInfo -> {
-
-            if (callerInfo != null) {
-
-                if (callerInfo.has("isSpamCall")) {
-
-                    response.setDisallowCall(true);
-                    response.setRejectCall(true);
-                    callScreeningService.respondToCall(callDetails, response.build());
-                    listener.onTaskCompleted(true, callerInfo);
-                } else {
-                    listener.onTaskCompleted(false, callerInfo);
-                }
-            } else {
-                listener.onTaskCompleted(false, null);
-            }
-        });
+    public static boolean isSpam(JSONObject callerInfo) {
+        return callerInfo != null && callerInfo.optBoolean("isSpamCall", false);
     }
 
-//    ----------------------------------------------------------------------------------------------
-
-    public void blockTopSpamCalls(CallScreeningService.CallResponse.Builder response, OnTaskCompletedListener listener) {
-
-        getCallerInfo(callerInfo -> {
-
-            if (callerInfo != null) {
-
-                if (callerInfo.has("spamType")) {
-
-                    try {
-                        String spamType = callerInfo.getString("spamType");
-
-                        if (spamType.toLowerCase().contains("top")) {
-
-                            response.setDisallowCall(true);
-                            response.setRejectCall(true);
-                            callScreeningService.respondToCall(callDetails, response.build());
-                            listener.onTaskCompleted(true, callerInfo);
-                        } else {
-                            listener.onTaskCompleted(false, callerInfo);
-                        }
-                    } catch (JSONException e) {
-                        Log.e(TAG, "blockTopSpamCalls: ", e);
-                        listener.onTaskCompleted(false, null);
-                    }
-                } else {
-                    listener.onTaskCompleted(false, callerInfo);
-                }
-            } else {
-                listener.onTaskCompleted(false, null);
-            }
-        });
+    public static boolean isTopSpam(JSONObject callerInfo) {
+        return isSpam(callerInfo)
+                && callerInfo.optString("spamType", "").toLowerCase(Locale.ROOT).contains("top");
     }
-
-//    ----------------------------------------------------------------------------------------------
 
     public void getCallerInfo(OnDataReceivedListener listener) {
 
@@ -121,68 +49,59 @@ public class CallsControlHelper {
 
         getPhoneNumberInfo.getNumberInfo((isSuccessful, message, numberInfo) -> {
 
-            if (isSuccessful) {
-                try {
-                    JSONObject callerInfo = new JSONObject();
-
-                    JSONArray data = numberInfo.getJSONArray("data");
-                    JSONObject firstData = data.getJSONObject(0);
-
-                    if (firstData.has("name")) {
-                        String callerName = firstData.getString("name");
-                        callerInfo.put("callerName", callerName);
-                    } else {
-                        callerInfo.put("callerName", phoneNumber);
-                    }
-
-                    if (firstData.has("image")) {
-                        String callerProfileImageLink = firstData.getString("image");
-                        callerInfo.put("callerProfileImageLink", callerProfileImageLink);
-                    }
-
-                    if (firstData.has("addresses")) {
-                        JSONArray addresses = firstData.getJSONArray("addresses");
-                        if (addresses.length() > 0) {
-                            if (addresses.getJSONObject(0).has("city")) {
-                                String address = addresses.getJSONObject(0).getString("city");
-                                if (addresses.getJSONObject(0).has("countryCode")) {
-                                    String countryCode = addresses.getJSONObject(0).getString("countryCode");
-                                    String countryName = CustomMethods.getCountryNameByCountryNameCode(countryCode);
-                                    address += ", " + countryName;
-                                }
-                                callerInfo.put("address", address);
-                            }
-                        }
-                    }
-
-                    if (firstData.has("spamInfo")) {
-
-                        callerInfo.put("isSpamCall", true);
-
-                        JSONObject spamInfo = firstData.getJSONObject("spamInfo");
-                        if (spamInfo.has("spamScore")) {
-                            int spamScore = spamInfo.getInt("spamScore");
-                            callerInfo.put("spamScore", spamScore);
-                        }
-                        if (spamInfo.has("spamType")) {
-                            String spamType = spamInfo.getString("spamType");
-                            callerInfo.put("spamType", spamType);
-                        }
-                    }
-
-                    listener.onReceived(callerInfo);
-
-                } catch (JSONException e) {
-                    Log.e(TAG, "blockAllSpamCalls: ", e);
-                    listener.onReceived(null);
+            if (!isSuccessful) {
+                if (message != null && message.toLowerCase(Locale.ROOT).contains("unauthorized")) {
+                    // Token was rejected: forget it so the UI asks the user to log in again
+                    new LoginSaverPrefHelper(context).clearApiKey();
                 }
-            } else {
                 listener.onReceived(null);
+                return;
+            }
 
-                if (message.toLowerCase().contains("unauthorized")) {
-                    LoginSaverPrefHelper loginSaverPrefHelper = new LoginSaverPrefHelper(context);
-                    loginSaverPrefHelper.saveApiKey("");
+            try {
+                JSONArray data = numberInfo.optJSONArray("data");
+                if (data == null || data.length() == 0) {
+                    listener.onReceived(null);
+                    return;
                 }
+
+                JSONObject firstData = data.getJSONObject(0);
+                JSONObject callerInfo = new JSONObject();
+
+                callerInfo.put("callerName", firstData.optString("name", phoneNumber));
+
+                if (firstData.has("image")) {
+                    callerInfo.put("callerProfileImageLink", firstData.getString("image"));
+                }
+
+                JSONArray addresses = firstData.optJSONArray("addresses");
+                if (addresses != null && addresses.length() > 0) {
+                    JSONObject first = addresses.getJSONObject(0);
+                    if (first.has("city")) {
+                        String address = first.getString("city");
+                        if (first.has("countryCode")) {
+                            address += ", " + CustomMethods.getCountryNameByCountryNameCode(first.getString("countryCode"));
+                        }
+                        callerInfo.put("address", address);
+                    }
+                }
+
+                JSONObject spamInfo = firstData.optJSONObject("spamInfo");
+                if (spamInfo != null) {
+                    callerInfo.put("isSpamCall", true);
+                    if (spamInfo.has("spamScore")) {
+                        callerInfo.put("spamScore", spamInfo.getInt("spamScore"));
+                    }
+                    if (spamInfo.has("spamType")) {
+                        callerInfo.put("spamType", spamInfo.getString("spamType"));
+                    }
+                }
+
+                listener.onReceived(callerInfo);
+
+            } catch (JSONException e) {
+                Log.e(TAG, "getCallerInfo: ", e);
+                listener.onReceived(null);
             }
         });
     }

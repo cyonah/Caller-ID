@@ -1,26 +1,9 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">Caller Identity</string>
     <string name="truecaller_user_agent">Truecaller/14.16.6 (Android;14)</string>
-    <string name="api_key" tools:ignore="TypographyDashes">a2i0_--oVzLG9V5kWi_LFcrDqrYFKsYzwka0VoP2vc3ke8eFgB9MT6ysb7NCUpls</string>
-    <!-- TODO: Remove or change this placeholder text -->
-    <string name="hello_blank_fragment">Hello blank fragment</string>
-    <string name="title_activity_settings">SettingsActivity</string>
+    
+    <string name="title_activity_settings">Settings</string>
 
-    <!-- Preference Titles -->
-    <string name="messages_header">Messages</string>
-    <string name="sync_header">Sync</string>
-
-    <!-- Messages Preferences -->
-    <string name="signature_title">Your signature</string>
-    <string name="reply_title">Default reply action</string>
-
-    <!-- Sync Preferences -->
-    <string name="sync_title">Sync email periodically</string>
-    <string name="attachment_title">Download incoming attachments</string>
-    <string name="attachment_summary_on">Automatically download attachments for incoming emails
-    </string>
-    <string name="attachment_summary_off">Only download attachments when manually requested</string>
-    <string name="general_header">General</string>
     <string name="block_all_spammers_summary_off">Not all spam calls will be blocked</string>
     <string name="block_all_spammers_summary_on">All spam calls are blocked</string>
     <string name="block_all_spammers_title">Block all scam calls</string>
@@ -28,7 +11,6 @@
     <string name="block_top_spammers_summary_on">Top spam calls are blocked</string>
     <string name="spam_calls_header">Scam Calls</string>
     <string name="incoming_calls_header">Incoming Calls</string>
-    <string name="floating_dialog_header">Floating Dialog</string>
     <string name="block_top_spammers_summary_off">Block top spam calls</string>
     <string name="floating_window_incoming_title">Popup notification (Incoming calls)</string>
     <string name="floating_window_incoming_summary_on">Popup notification will be shown for all incoming calls.</string>
@@ -47,8 +29,40 @@
     <string name="login">Login</string>
     <string name="search_number">Search number…</string>
     <string name="search_activity_title">Number Lookup</string>
-    <string name="today_call_logs_header">Today</string>
-    <string name="yesterday_call_logs_header">Yesterday</string>
-    <string name="older_call_logs_header">Older</string>
     <string name="app_description_short">Caller Identity offers efficient caller ID and spam blocking via Truecaller\'s API.</string>
+
+    <!-- Main screen -->
+    <string name="login_with_otp">Log in with phone number</string>
+    <string name="finish_setup">Finish setup</string>
+    <string name="search_a_number">Look up a number</string>
+    <string name="settings_button">Settings</string>
+    <string name="status_title_ready">You\'re protected</string>
+    <string name="status_title_setup">Setup needed</string>
+    <string name="status_tick">✓  %1$s</string>
+    <string name="status_cross">✗  %1$s</string>
+    <string name="status_account_ok">Account connected</string>
+    <string name="status_account_missing">Not logged in</string>
+    <string name="status_permissions_ok">Contacts and phone access granted</string>
+    <string name="status_permissions_missing">Contacts and phone access needed</string>
+    <string name="status_screening_ok">Set as call screening app</string>
+    <string name="status_screening_missing">Not the call screening app yet</string>
+    <string name="status_overlay_ok">Caller popup allowed</string>
+    <string name="status_overlay_missing">Display-over-other-apps permission needed</string>
+    <string name="toast_permissions_required">Contacts and phone access are required to identify callers.</string>
+    <string name="toast_screening_required">Choose Caller Identity as your call screening app to continue.</string>
+    <string name="toast_overlay_required">Allow display over other apps so the caller popup can appear.</string>
+
+    <!-- Search -->
+    <string name="invalid_phone_number">Enter a valid phone number</string>
+    <string name="lookup_failed">Could not fetch details for this number. Check your connection and login.</string>
+    <string name="spam_number">☠️ Spam number</string>
+    <string name="spam_number_with_type">☠️ Spam number (%1$s)</string>
+
+    <!-- Popup -->
+    <string name="spam_badge">SPAM</string>
+    <string name="spam_badge_with_type">SPAM · %1$s</string>
+    <string name="popup_channel_name">Caller popup</string>
+    <string name="caller_photo">Caller photo</string>
+    <string name="clear">Clear</string>
+    <string name="app_logo">App logo</string>
 </resources>

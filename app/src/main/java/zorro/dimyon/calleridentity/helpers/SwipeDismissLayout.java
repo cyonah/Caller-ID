@@ -26,24 +26,30 @@ public class SwipeDismissLayout extends RelativeLayout {
     @SuppressLint("ClickableViewAccessibility")
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        switch (event.getAction()) {
+        switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 startX = event.getRawX();
-                break;
+                dX = 0f; // reset, otherwise a stale value from the last gesture dismisses on a tap
+                return true;
             case MotionEvent.ACTION_MOVE:
                 dX = event.getRawX() - startX;
                 setTranslationX(dX);
-                break;
+                setAlpha(1f - Math.min(1f, Math.abs(dX) / Math.max(1f, getWidth())));
+                return true;
             case MotionEvent.ACTION_UP:
-                if (Math.abs(dX) > (float) getWidth() / 4) {
-                    if (dismissListener != null) {
-                        dismissListener.onDismiss();
-                    }
+                if (Math.abs(dX) > (float) getWidth() / 4 && dismissListener != null) {
+                    dismissListener.onDismiss();
                 } else {
-                    animate().translationX(0f).setDuration(100).start();
+                    animate().translationX(0f).alpha(1f).setDuration(100).start();
                 }
-                break;
+                dX = 0f;
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                animate().translationX(0f).alpha(1f).setDuration(100).start();
+                dX = 0f;
+                return true;
+            default:
+                return true;
         }
-        return true;
     }
 }
